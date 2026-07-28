@@ -1,11 +1,18 @@
 from fastapi import FastAPI, HTTPException
 import time
 
-from api.schemas import IncidentPredictionRequest, RolloutConfigUpdateRequest
+from api.schemas import (
+    IncidentPredictionRequest,
+    RolloutConfigUpdateRequest,
+    FeedbackRequest,
+    RollbackEvaluationRequest
+)
 from api.model_router import predict_with_rollout
 from rollout.rollout_manager import rollout_manager
 from monitoring.metrics import metrics_store
 from queue_worker.worker import async_prediction_queue
+from evaluation.performance_tracker import performance_tracker
+from rollout.rollback_manager import rollback_evaluator
 
 
 app = FastAPI(
@@ -67,6 +74,13 @@ def predict_sync(request: IncidentPredictionRequest):
 
         prediction["latency_ms"] = round(latency_ms, 4)
 
+        performance_tracker.record_prediction(
+            request_id=prediction["request_id"],
+            model_version=prediction.get("model_version", "v1"),
+            predicted_severity=prediction.get("severity"),
+            latency_ms=round(latency_ms, 4)
+        )
+
         return prediction
 
     except Exception as exception:
@@ -122,3 +136,25 @@ def update_rollout_config(request: RolloutConfigUpdateRequest):
         updates = request.dict(exclude_unset=True)
 
     return rollout_manager.update_config(updates)
+
+@app.post("/feedback")
+def submit_feedback(request: FeedbackRequest):
+    return performance_tracker.record_feedback(
+        request_id=request.request_id,
+        actual_severity=request.actual_severity,
+        was_correct=request.was_correct
+    )
+
+
+@app.get("/model/performance")
+def get_model_performance():
+    return performance_tracker.summary()
+
+
+@app.post("/rollback/evaluate")
+def evaluate_rollback(request: RollbackEvaluationRequest):
+    return rollback_evaluator.evaluate(
+        min_feedback_count=request.min_feedback_count,
+        min_accuracy_gap=request.min_accuracy_gap,
+        max_v2_latency_ms=request.max_v2_latency_ms
+    )
