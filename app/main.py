@@ -13,12 +13,13 @@ from monitoring.metrics import metrics_store
 from queue_worker.worker import async_prediction_queue
 from evaluation.performance_tracker import performance_tracker
 from rollout.rollback_manager import rollback_evaluator
+from storage.audit_db import audit_store
 
 
 app = FastAPI(
     title="Enterprise AI Rollout Testbed",
-    description="AI API scaling prototype with shadow deployment, canary rollout, async processing, and monitoring.",
-    version="3.0.0"
+    description="AI API scaling prototype with shadow deployment, canary rollout, async processing, A/B testing, rollback, monitoring, and audit logging.",
+    version="5.0.0"
 )
 
 
@@ -39,13 +40,18 @@ def shutdown_event():
 def root():
     return {
         "message": "Enterprise AI Rollout Testbed API",
-        "week": 3,
+        "week": 5,
         "features": [
             "synchronous prediction",
             "asynchronous prediction",
             "shadow deployment",
             "canary rollout",
-            "monitoring metrics"
+            "A/B testing",
+            "feedback collection",
+            "model performance tracking",
+            "automated rollback",
+            "monitoring metrics",
+            "persistent audit logging"
         ]
     }
 
@@ -64,6 +70,7 @@ def predict_sync(request: IncidentPredictionRequest):
     try:
         prediction = predict_with_rollout(request.incident_text)
         latency_ms = (time.time() - start_time) * 1000
+        latency_ms = round(latency_ms, 4)
 
         metrics_store.record_request(
             request_type="sync",
@@ -72,13 +79,25 @@ def predict_sync(request: IncidentPredictionRequest):
             success=True
         )
 
-        prediction["latency_ms"] = round(latency_ms, 4)
+        prediction["latency_ms"] = latency_ms
 
         performance_tracker.record_prediction(
             request_id=prediction["request_id"],
             model_version=prediction.get("model_version", "v1"),
             predicted_severity=prediction.get("severity"),
-            latency_ms=round(latency_ms, 4)
+            latency_ms=latency_ms
+        )
+
+        audit_store.record_prediction(
+            request_id=prediction["request_id"],
+            request_type="sync",
+            incident_text=request.incident_text,
+            model_version=prediction.get("model_version", "v1"),
+            rollout_mode=prediction.get("rollout_mode"),
+            experiment_group=prediction.get("experiment_group"),
+            predicted_severity=prediction.get("severity"),
+            confidence=prediction.get("confidence"),
+            latency_ms=latency_ms
         )
 
         return prediction
@@ -89,7 +108,7 @@ def predict_sync(request: IncidentPredictionRequest):
         metrics_store.record_request(
             request_type="sync",
             model_version="unknown",
-            latency_ms=latency_ms,
+            latency_ms=round(latency_ms, 4),
             success=False
         )
 
@@ -137,13 +156,23 @@ def update_rollout_config(request: RolloutConfigUpdateRequest):
 
     return rollout_manager.update_config(updates)
 
+
 @app.post("/feedback")
 def submit_feedback(request: FeedbackRequest):
-    return performance_tracker.record_feedback(
+    result = performance_tracker.record_feedback(
         request_id=request.request_id,
         actual_severity=request.actual_severity,
         was_correct=request.was_correct
     )
+
+    if result.get("status") == "recorded":
+        audit_store.record_feedback(
+            request_id=request.request_id,
+            actual_severity=request.actual_severity,
+            was_correct=result.get("was_correct")
+        )
+
+    return result
 
 
 @app.get("/model/performance")
@@ -153,8 +182,17 @@ def get_model_performance():
 
 @app.post("/rollback/evaluate")
 def evaluate_rollback(request: RollbackEvaluationRequest):
-    return rollback_evaluator.evaluate(
+    result = rollback_evaluator.evaluate(
         min_feedback_count=request.min_feedback_count,
         min_accuracy_gap=request.min_accuracy_gap,
         max_v2_latency_ms=request.max_v2_latency_ms
     )
+
+    audit_store.record_rollback_event(result)
+
+    return result
+
+
+@app.get("/experiment/summary")
+def get_experiment_summary():
+    return audit_store.get_experiment_summary()
