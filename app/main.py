@@ -18,11 +18,13 @@ from storage.audit_db import audit_store
 from security.api_key_auth import validate_api_key
 from security.rate_limiter import rate_limiter
 
+from governance.readiness_report import build_enterprise_readiness_report
+
 
 app = FastAPI(
     title="Enterprise AI Rollout Testbed",
-    description="AI API scaling prototype with enterprise security, rate limiting, shadow deployment, canary rollout, async processing, A/B testing, rollback, monitoring, and audit logging.",
-    version="6.0.0"
+    description="AI API scaling prototype with enterprise readiness, security, rate limiting, rollout monitoring, rollback, and audit logging.",
+    version="7.0.0"
 )
 
 
@@ -43,7 +45,7 @@ def shutdown_event():
 def root():
     return {
         "message": "Enterprise AI Rollout Testbed API",
-        "week": 6,
+        "week": 7,
         "features": [
             "synchronous prediction",
             "asynchronous prediction",
@@ -58,7 +60,9 @@ def root():
             "automated rollback",
             "monitoring metrics",
             "persistent audit logging",
-            "experiment reporting"
+            "experiment reporting",
+            "enterprise readiness reporting",
+            "SLO monitoring"
         ]
     }
 
@@ -244,3 +248,34 @@ def evaluate_rollback(request: RollbackEvaluationRequest):
 @app.get("/experiment/summary")
 def get_experiment_summary():
     return audit_store.get_experiment_summary()
+
+
+@app.get("/readiness/report")
+def get_readiness_report():
+    metrics_snapshot = metrics_store.snapshot(
+        queue_size=async_prediction_queue.queue_size()
+    )
+
+    experiment_summary = audit_store.get_experiment_summary()
+
+    security_status_payload = {
+        "api_key_authentication": "enabled",
+        "rate_limiting": "enabled",
+        "supported_clients": [
+            "enterprise-client",
+            "partner-client"
+        ],
+        "protected_endpoints": [
+            "/predict",
+            "/predict/async"
+        ]
+    }
+
+    rollout_config = rollout_manager.get_config()
+
+    return build_enterprise_readiness_report(
+        metrics_snapshot=metrics_snapshot,
+        experiment_summary=experiment_summary,
+        security_status=security_status_payload,
+        rollout_config=rollout_config
+    )
