@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 import time
 
 from api.schemas import (
@@ -15,11 +15,14 @@ from evaluation.performance_tracker import performance_tracker
 from rollout.rollback_manager import rollback_evaluator
 from storage.audit_db import audit_store
 
+from security.api_key_auth import validate_api_key
+from security.rate_limiter import rate_limiter
+
 
 app = FastAPI(
     title="Enterprise AI Rollout Testbed",
-    description="AI API scaling prototype with shadow deployment, canary rollout, async processing, A/B testing, rollback, monitoring, and audit logging.",
-    version="5.0.0"
+    description="AI API scaling prototype with enterprise security, rate limiting, shadow deployment, canary rollout, async processing, A/B testing, rollback, monitoring, and audit logging.",
+    version="6.0.0"
 )
 
 
@@ -40,10 +43,13 @@ def shutdown_event():
 def root():
     return {
         "message": "Enterprise AI Rollout Testbed API",
-        "week": 5,
+        "week": 6,
         "features": [
             "synchronous prediction",
             "asynchronous prediction",
+            "API key authentication",
+            "client identity validation",
+            "rate limiting",
             "shadow deployment",
             "canary rollout",
             "A/B testing",
@@ -51,7 +57,8 @@ def root():
             "model performance tracking",
             "automated rollback",
             "monitoring metrics",
-            "persistent audit logging"
+            "persistent audit logging",
+            "experiment reporting"
         ]
     }
 
@@ -63,9 +70,33 @@ def health_check():
     }
 
 
+@app.get("/security/status")
+def security_status():
+    return {
+        "api_key_authentication": "enabled",
+        "rate_limiting": "enabled",
+        "supported_clients": [
+            "enterprise-client",
+            "partner-client"
+        ],
+        "protected_endpoints": [
+            "/predict",
+            "/predict/async"
+        ]
+    }
+
+
 @app.post("/predict")
-def predict_sync(request: IncidentPredictionRequest):
+def predict_sync(
+    request: IncidentPredictionRequest,
+    client_context=Depends(validate_api_key)
+):
     start_time = time.time()
+
+    rate_limit_info = rate_limiter.check_limit(
+        client_id=client_context["client_id"],
+        limit_per_minute=client_context["rate_limit_per_minute"]
+    )
 
     try:
         prediction = predict_with_rollout(request.incident_text)
@@ -80,6 +111,9 @@ def predict_sync(request: IncidentPredictionRequest):
         )
 
         prediction["latency_ms"] = latency_ms
+        prediction["client_id"] = client_context["client_id"]
+        prediction["client_name"] = client_context["client_name"]
+        prediction["rate_limit"] = rate_limit_info
 
         performance_tracker.record_prediction(
             request_id=prediction["request_id"],
@@ -116,8 +150,22 @@ def predict_sync(request: IncidentPredictionRequest):
 
 
 @app.post("/predict/async")
-def predict_async(request: IncidentPredictionRequest):
-    return async_prediction_queue.submit_job(request.incident_text)
+def predict_async(
+    request: IncidentPredictionRequest,
+    client_context=Depends(validate_api_key)
+):
+    rate_limit_info = rate_limiter.check_limit(
+        client_id=client_context["client_id"],
+        limit_per_minute=client_context["rate_limit_per_minute"]
+    )
+
+    response = async_prediction_queue.submit_job(request.incident_text)
+
+    response["client_id"] = client_context["client_id"]
+    response["client_name"] = client_context["client_name"]
+    response["rate_limit"] = rate_limit_info
+
+    return response
 
 
 @app.get("/predict/async/{job_id}")
