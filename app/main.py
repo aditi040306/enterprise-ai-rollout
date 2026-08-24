@@ -19,12 +19,13 @@ from security.api_key_auth import validate_api_key
 from security.rate_limiter import rate_limiter
 
 from governance.readiness_report import build_enterprise_readiness_report
+from learning.continuous_learning import build_continuous_learning_status
 
 
 app = FastAPI(
     title="Enterprise AI Rollout Testbed",
-    description="AI API scaling prototype with enterprise readiness, security, rate limiting, rollout monitoring, rollback, and audit logging.",
-    version="7.0.0"
+    description="AI API scaling prototype with enterprise readiness, security, rate limiting, rollout monitoring, rollback, audit logging, and continuous learning readiness.",
+    version="8.0.0"
 )
 
 
@@ -45,7 +46,7 @@ def shutdown_event():
 def root():
     return {
         "message": "Enterprise AI Rollout Testbed API",
-        "week": 7,
+        "week": 8,
         "features": [
             "synchronous prediction",
             "asynchronous prediction",
@@ -62,7 +63,10 @@ def root():
             "persistent audit logging",
             "experiment reporting",
             "enterprise readiness reporting",
-            "SLO monitoring"
+            "SLO monitoring",
+            "continuous learning readiness",
+            "drift detection",
+            "retraining recommendation"
         ]
     }
 
@@ -278,4 +282,40 @@ def get_readiness_report():
         experiment_summary=experiment_summary,
         security_status=security_status_payload,
         rollout_config=rollout_config
+    )
+
+
+@app.get("/learning/status")
+def get_learning_status():
+    metrics_snapshot = metrics_store.snapshot(
+        queue_size=async_prediction_queue.queue_size()
+    )
+
+    experiment_summary = audit_store.get_experiment_summary()
+
+    security_status_payload = {
+        "api_key_authentication": "enabled",
+        "rate_limiting": "enabled",
+        "supported_clients": [
+            "enterprise-client",
+            "partner-client"
+        ],
+        "protected_endpoints": [
+            "/predict",
+            "/predict/async"
+        ]
+    }
+
+    rollout_config = rollout_manager.get_config()
+
+    readiness_report = build_enterprise_readiness_report(
+        metrics_snapshot=metrics_snapshot,
+        experiment_summary=experiment_summary,
+        security_status=security_status_payload,
+        rollout_config=rollout_config
+    )
+
+    return build_continuous_learning_status(
+        experiment_summary=experiment_summary,
+        readiness_report=readiness_report
     )
